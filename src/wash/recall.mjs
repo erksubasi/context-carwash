@@ -91,8 +91,11 @@ const READERS = {
   codex: { entries: codexEntries, isWash: (text) => /^\s*\$wash(?![\w-])/.test(text) },
 };
 
-// Everything said in a session, up to the last wash.
-function readEntries(file, tool) {
+// Everything said in a session, up to the last wash. With `whole`, all of it,
+// less the wash commands themselves: an off-model wash is stopped before it
+// reaches the session, so the last wash in the file is an earlier one, and
+// what came after it still counts.
+export function readEntries(file, tool, { whole = false } = {}) {
   const { entries: toEntries, isWash } = READERS[tool] ?? READERS.claude;
   const entries = [];
   let end = null;
@@ -106,7 +109,10 @@ function readEntries(file, tool) {
     if (!line || typeof line !== 'object') continue;
     for (const [who, text] of toEntries(line)) {
       if (typeof text !== 'string' || !text.trim()) continue;
-      if (who === 'user' && isWash(text)) end = entries.length;
+      if (who === 'user' && isWash(text)) {
+        if (whole) continue;
+        end = entries.length;
+      }
       entries.push({ who, time: line.timestamp, text });
     }
   }
@@ -134,9 +140,9 @@ function render(entries, tool) {
 // Copy a session to the file for brief `id`. Returns that file, or null if
 // there was nothing to copy. The brief works without it, so a caller should not
 // let a failure here stop anything.
-export function saveRecall(env, id, transcript, tool = 'claude') {
+export function saveRecall(env, id, transcript, tool = 'claude', { whole = false } = {}) {
   if (typeof transcript !== 'string' || !existsSync(transcript)) return null;
-  const entries = readEntries(transcript, tool);
+  const entries = readEntries(transcript, tool, { whole });
   if (!entries.length) return null;
   privateDir(recallDir(env));
   const file = recallFile(env, id);

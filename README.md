@@ -76,6 +76,35 @@ A few things worth knowing:
 - Closed the terminal before you got to `/clear`? Run `claude` in the same folder and your brief loads. If there's more than one waiting, it'll list them so you can pick with `/wash load <id>`.
 - Briefs expire after 48 hours. The text copy of the conversation is deleted after 7 days, or as soon as you discard the brief.
 
+## Let another model write the brief
+
+A normal `/wash` is a reply from the session's own model, so the whole conversation goes to it once more. That is cheap while the cache is warm. Once the cache has expired, that one reply pays the full price of the conversation again.
+
+An off-model wash avoids that. Another model writes the brief from a text copy of the conversation, in the background, and the session's own model is not called at all.
+
+| Command | What it does |
+|---|---|
+| `/wash --model haiku` | Haiku writes a `mid` brief outside the session |
+| `/wash detailed --model sonnet keep the exact error` | Any level, any model, with or without a note |
+| `/wash --off` | The same, with the writer set in `config.json` (`haiku` unless you change it) |
+| `/wash --main` | The session's own model writes it, whatever the cache says |
+
+- **A plain `/wash` switches by itself once the cache has expired.** While the cache is warm, or when Carwash can't tell, the session's own model writes the brief as before.
+- **What the writer reads:** facts taken from the session in code (files edited, commits, your first and last message, the branch), the brief the session started from if there was one, and the conversation cut down to fit: long messages shortened, tool output shortened or left out, thinking left out. The newest rows are kept first.
+- **Same brief, same flow.** The writer follows the same format, levels and size limits as `/wash`. `washing…` shows while it works and `Brief ready ✓` when it is done, usually within a minute. Then `/clear`. The fresh session is told another model wrote the brief, and to check the saved conversation for details that matter.
+- **Which models:** any name `claude --model` takes (`haiku`, `sonnet`, `opus`, a full model name). It runs `claude -p` signed in as you are, with no tools, hooks, plugins or MCP servers, and saves nothing. For a model outside Claude, name a command in `config.json`: it gets the prompt on stdin and prints the brief.
+- **If it fails** (the model timed out, or its reply was not a brief), nothing is saved, the status line says `wash failed` with the reason, and `/wash --main` writes it the usual way.
+- Claude Code only for now.
+
+Settings go in `~/.carwash/config.json`, all optional:
+
+```json
+{
+  "writer": { "default": "haiku", "whenExpired": true, "always": false, "inputChars": 360000, "timeoutSeconds": 240 },
+  "writers": { "glm": { "command": ["my-glm-cli", "--stdin"] } }
+}
+```
+
 ## The plugin (optional)
 
 If you'd like the meter above the prompt instead, with a live timer and buttons, there's a Claude Code plugin. It works in the terminal, the desktop app and VS Code.

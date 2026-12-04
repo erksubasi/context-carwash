@@ -4,17 +4,22 @@ import { startNotice, versionLine } from '../install/notice.mjs';
 import { isNewer } from '../install/update.mjs';
 import { DEFAULT_LEVEL, capFor, estimateTokens, isLevel } from '../levels.mjs';
 import { installRecordPath, updatedFromPath, welcomedPath } from '../paths.mjs';
-import { recordDelivery, recordWash, refreshLedger } from '../stats/ledger.mjs';
+import { recordDelivery, refreshLedger } from '../stats/ledger.mjs';
+import { readCache } from '../statusline/cache.mjs';
+import { timeLeft } from '../statusline/rules.mjs';
 import { colorDepth } from '../statusline/color.mjs';
 import { currentTotals, statsReport } from '../stats/report.mjs';
 import { budgetNote, composeContext, describe, helpMessage, loadedMessage, parseReply, pointerMessage, readyMessage, replyMeterMessage, retryNote, stalenessLine, welcomeMessage, whatsNewMessage } from './brief.mjs';
 import { isTool, toolInfo, toolOf } from '../tools.mjs';
 import { repoState, worktreeRoot } from './git.mjs';
 import { codexProcess, codexUnattended, currentProcess, isRunning, sameProcess } from './process.mjs';
-import { keptRecall, saveRecall } from './recall.mjs';
+import { isWriterName, readConfig } from './config.mjs';
+import { spawnWriter, startedMessage, writeJob } from './offwash.mjs';
+import { keptRecall } from './recall.mjs';
+import { keepBrief } from './save.mjs';
 import { readCodexReplyUsage, readCodexUsage, readCodexVersion } from './rollout.mjs';
-import { currentWash, endWash, loadUsage, startWash } from './session.mjs';
-import { AUTO_LOAD_MS, addRecord, claim, findRecords, purge, readyRecords, removeRecord, reopen, updateRecord } from './store.mjs';
+import { clearFailure, currentWash, endWash, loadUsage, startWash } from './session.mjs';
+import { AUTO_LOAD_MS, claim, findRecords, purge, readyRecords, removeRecord, reopen, updateRecord } from './store.mjs';
 
 // Carwash's three hooks, in Claude Code and in Codex:
 //
@@ -38,7 +43,8 @@ import { AUTO_LOAD_MS, addRecord, claim, findRecords, purge, readyRecords, remov
 
 const usageLine = (tool) => {
   const wash = toolInfo(tool).wash;
-  return `Usage: ${wash} [light | mid | detailed] [note on what to keep], ${wash} discard [id], ${wash} load [id], ${wash} stats, ${wash} help`;
+  const off = tool === 'claude' ? ' [--model <name> | --off | --main]' : '';
+  return `Usage: ${wash} [light | mid | detailed]${off} [note on what to keep], ${wash} discard [id], ${wash} load [id], ${wash} stats, ${wash} help`;
 };
 
 // How many times to ask for a shorter brief before keeping an oversized one.
@@ -96,17 +102,18 @@ function onPromptSubmit(payload, ctx) {
 // notes" is a note, not help. A lone unknown word, or a near miss of a long
 // name, is taken for a typo and costs nothing.
 function washCommand(payload, args, event, ctx) {
-  const text = String(args ?? '').trim();
+  const { text, flags, problem } = takeFlags(String(args ?? '').trim());
+  if (problem) return block(`${problem} ${usageLine(ctx.tool)}`);
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   const [verb = DEFAULT_LEVEL, ref] = words;
-  if (isLevel(verb)) return begin(payload, verb, text.replace(/^\S+\s*/, ''), event, ctx);
+  if (isLevel(verb)) return begin(payload, verb, text.replace(/^\S+\s*/, ''), event, ctx, flags);
   if (verb === 'discard' && words.length <= 2) return block(discard(payload, ref, ctx));
   if (verb === 'load' && words.length <= 2) return block(load(payload, ref, ctx));
   if (verb === 'stats' && words.length === 1) return block(statsReport(currentTotals(ctx.env, ctx.now), { inClaude: true }));
   if (verb === 'help' && words.length === 1) return block(helpMessage(ctx.usage(payload)?.used ?? null, versionLine(ctx.version, ctx.env), ctx.tool));
   const lone = words.length === 1;
   const guess = meant(verb, lone ? NAMES : LONG_NAMES);
-  if (!lone && !guess) return begin(payload, DEFAULT_LEVEL, text, event, ctx);
+  if (!lone && !guess) return begin(payload, DEFAULT_LEVEL, text, event, ctx, flags);
   const { wash } = toolInfo(ctx.tool);
   const hint = guess ? ` Did you mean ${wash} ${guess}?` : '';
   return block(`${wash} does not know "${verb}".${hint} For a note on what to keep, put a level first: ${wash} mid <note>. ${usageLine(ctx.tool)}`);
@@ -136,13 +143,94 @@ function slips(a, b) {
   return d[a.length][b.length];
 }
 
-function begin(payload, level, note, event, ctx) {
+// Who writes the brief is chosen with flags, anywhere among the arguments:
+//
+//   --model <name>  (or -m, or --model=<name>)  another model writes it,
+//                   outside the session: the off-model wash (offwash.mjs)
+//   --off           the same, with the writer from config.json
+//   --main          this session's own model writes it, whatever the config
+//                   or the cache says
+//
+// Returns the arguments without them.
+export function takeFlags(text) {
+  const flags = { model: null, off: false, main: false };
+  const rest = [];
+  const parts = text.split(/(\s+)/);
+  let problem = null;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const named = /^--model=(.*)$/.exec(part);
+    if (part === '--off') flags.off = true;
+    else if (part === '--main') flags.main = true;
+    else if (named || part === '--model' || part === '-m') {
+      let name = named ? named[1] : null;
+      if (!named) {
+        // the next word, past the space between
+        name = parts[i + 2] ?? '';
+        i += 2;
+      }
+      if (!isWriterName(name)) problem = `${part.replace(/=.*/, '')} needs the name of a model, as in --model haiku.`;
+      else flags.model = name;
+    } else {
+      rest.push(part);
+      continue;
+    }
+    // The space after a flag goes with it.
+    if (/^\s+$/.test(parts[i + 1] ?? '')) i += 1;
+  }
+  if (!problem && flags.main && (flags.model || flags.off)) problem = '--main cannot be used with --model or --off.';
+  return { text: rest.join('').trim(), flags, problem };
+}
+
+// The writer for an off-model wash and why it was chosen, or null when this
+// session's own model writes the brief.
+function offChoice(payload, flags, ctx) {
+  if (flags.main) return null;
+  const asked = Boolean(flags.model) || flags.off;
+  if (ctx.tool !== 'claude') return asked ? { problem: '--model and --off work in Claude Code only for now.' } : null;
+  const { writer } = ctx.config();
+  if (flags.model) return { writer: flags.model, why: 'asked' };
+  if (flags.off) return { writer: writer.default, why: 'asked' };
+  if (writer.always) return { writer: writer.default, why: 'always' };
+  if (writer.whenExpired && ctx.cacheExpired(payload)) return { writer: writer.default, why: 'expired' };
+  return null;
+}
+
+function begin(payload, level, note, event, ctx, flags = {}) {
   const { env, now } = ctx;
   const usage = ctx.usage(payload);
   const used = usage?.used ?? null;
   const cap = capFor(level, used);
-  startWash(env, payload.session_id, { promptId: promptIdOf(payload), level, cap, used, size: usage?.size ?? null, startedAt: now, rewrites: 0, ...(note ? { hasNote: true } : {}) });
+  const wash = { promptId: promptIdOf(payload), level, cap, used, size: usage?.size ?? null, startedAt: now, rewrites: 0, ...(note ? { hasNote: true } : {}) };
+  const off = offChoice(payload, flags, ctx);
+  if (off?.problem) return block(off.problem);
+  if (off) return beginOff(payload, wash, note, off, ctx);
+  clearFailure(env, payload.session_id);
+  startWash(env, payload.session_id, wash);
   return { hookSpecificOutput: { hookEventName: event, additionalContext: budgetNote(level, cap, used, note) } };
+}
+
+// The off-model wash: stop the command here, so no model turn happens, and
+// hand the job to a writer in the background.
+function beginOff(payload, wash, note, { writer, why }, ctx) {
+  const { env, now, me } = ctx;
+  const sessionId = payload.session_id;
+  const already = currentWash(env, sessionId, now);
+  if (already?.off) return block(`${already.writer} is already writing a brief for this session. Brief ready ✓ shows when it is done. To drop it: /wash discard.`);
+  if (typeof payload.transcript_path !== 'string' || !payload.transcript_path) return block('this session has no saved conversation yet, so there is nothing for another model to read. Nothing was written.');
+  const job = { sessionId, tool: ctx.tool, transcriptPath: payload.transcript_path, cwd: cwdOf(payload), level: wash.level, cap: wash.cap, used: wash.used, note, writer, startedAt: now, owner: { pid: me.pid, start: me.start } };
+  const file = writeJob(env, job);
+  if (!file) return block('this session has no usable id, so the brief could not be handed to another model. Nothing was written.');
+  clearFailure(env, sessionId);
+  startWash(env, sessionId, { ...wash, off: true, writer });
+  try {
+    ctx.spawnWriter(file);
+  } catch (error) {
+    endWash(env, sessionId);
+    ctx.onError?.(error);
+    return block(`the writer could not be started (${error?.message ?? error}). Nothing was written. To let this session's own model write the brief: /wash --main.`);
+  }
+  return block(startedMessage({ writer, level: wash.level, why, used: wash.used }));
 }
 
 // Briefs waiting for the folder this session is in, other than its own. Only
@@ -228,6 +316,9 @@ function onStop(payload, ctx) {
   const sessionId = payload.session_id;
   const wash = currentWash(env, sessionId, now);
   if (!wash) return replyMeter(payload, ctx);
+  // An off-model wash is being written in the background. This reply is not
+  // its brief, and must not end it.
+  if (wash.off) return replyMeter(payload, ctx);
 
   // Claude Code gives a prompt and every Stop of its turn the same id, and
   // Codex its turn id, including the Stops after asking for a shorter brief. A
@@ -255,33 +346,10 @@ function onStop(payload, ctx) {
     return { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: note } };
   }
 
-  const cwd = cwdOf(payload);
-  const record = addRecord(
-    env,
-    {
-      // Briefs from Claude Code carry no tool, as before Codex support.
-      ...(ctx.tool === 'claude' ? {} : { tool: ctx.tool }),
-      level: wash.level,
-      title: reply.title,
-      tokens,
-      cap: wash.cap,
-      used: wash.used,
-      overCap,
-      source: { sessionId, transcriptPath: payload.transcript_path ?? null, cwd, ...repoState(cwd) },
-      owner: { pid: me.pid, start: me.start, sessionId },
-      brief: reply.text,
-    },
-    now,
+  const record = keepBrief(
+    { env, now, me, tool: ctx.tool, onError: ctx.onError },
+    { sessionId, transcriptPath: payload.transcript_path ?? null, cwd: cwdOf(payload), wash, reply, tokens, overCap },
   );
-  quietly(ctx, () => recordWash(env, record, wash));
-  quietly(ctx, () => saveRecall(env, record.id, payload.transcript_path, ctx.tool));
-  // One ready brief per terminal. An earlier wash of this same session is out
-  // of date and goes; anything else this terminal held goes back to waiting.
-  for (const other of readyRecords(env, now)) {
-    if (other.id === record.id) continue;
-    if (other.source?.sessionId === sessionId) removeRecord(env, other.id);
-    else if (sameProcess(other.owner, me)) updateRecord(env, { ...other, owner: null });
-  }
   endWash(env, sessionId);
   return { systemMessage: readyMessage(record) };
 }
@@ -407,7 +475,7 @@ function briefAtStart(payload, ctx) {
 // `checkUpdates` starts the daily update check. Only the real command passes
 // it, so tests never go online. `unattended` and `usage` stand in for asking
 // the system, in tests.
-export function runHook({ input, tool = 'claude', env = process.env, platform = process.platform, now = Date.now(), me, running, onError, checkUpdates, version = packageVersion(), unattended: isUnattended, usage, replyUsage } = {}) {
+export function runHook({ input, tool = 'claude', env = process.env, platform = process.platform, now = Date.now(), me, running, onError, checkUpdates, version = packageVersion(), unattended: isUnattended, usage, replyUsage, cacheExpired, spawnWriter: startWriter } = {}) {
   let payload;
   try {
     payload = JSON.parse(input);
@@ -433,6 +501,17 @@ export function runHook({ input, tool = 'claude', env = process.env, platform = 
     // The same once a reply has ended, waiting briefly for Codex to note it.
     replyUsage: replyUsage ?? ((p) => readCodexReplyUsage(p.transcript_path)),
     codexVersion: (p) => readCodexVersion(p.transcript_path),
+    config: once(() => readConfig(env)),
+    // Whether the session's cache is known to have expired. Unknown counts as
+    // warm: then the session's own model writes the brief, as it always did.
+    cacheExpired:
+      cacheExpired ??
+      ((p) => {
+        if (typeof p.transcript_path !== 'string' || !p.transcript_path) return false;
+        const left = timeLeft(readCache(p.transcript_path), now);
+        return Boolean(left) && left.leftMs <= 0;
+      }),
+    spawnWriter: startWriter ?? ((file) => spawnWriter(file, env)),
   };
   switch (`${tool}:${payload.hook_event_name}`) {
     case 'claude:UserPromptExpansion':

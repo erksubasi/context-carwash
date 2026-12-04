@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Off-model wash. `/wash [level] --model <name> [note]` has another model write the brief from a text copy of the conversation, in the background: the session's own model is not called, so an expired cache is not paid for again. `--off` uses the writer in `~/.carwash/config.json` (`haiku` by default), `--main` forces the session's own model. A plain `/wash` goes off-model by itself once the cache has expired (`"writer": { "whenExpired": false }` stops that).
+- The writer gets facts taken from the session in code, the brief the session started from, and the conversation cut down to fit its window. It follows the same format, levels and size limits as `/wash`. Claude models run through `claude -p` with every customization off; other models through a command named in `config.json`.
+- The status line names the writer while it works and says `wash failed` with the reason if it fails. `carwash bridge` gains `washing.writer`, `briefWaiting.writer` and `washFailed`. Stats count what the writer used for such a brief.
+
 ## 0.3.1
 
 - Plugin: a clearer wash form. `/wash` opens it, and it reads top to bottom: what a wash does, how detailed the brief should be (each choice with its size, and a line on what the one picked keeps), boxes to tick for what it must keep, a line for anything else in your own words, and last, beside the prompt, `Wash now` and `Cancel`. No more pressing `/wash` a second time, and the form stays open until you wash, cancel or send a message.

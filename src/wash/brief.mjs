@@ -87,7 +87,8 @@ export function readyMessage(record, tool = toolOf(record)) {
   let size = sizeOf(record);
   if (record.overCap) size += `, which is over the ${formatTokens(record.cap)} cap even after asking for a shorter one`;
   else if (record.cap) size += ` of ${formatTokens(record.cap)} cap`;
-  return `Brief ready ✓ ${size}. ${nextStep(tool)}`;
+  const by = record.writer ? `, written by ${record.writer} outside this session` : '';
+  return `Brief ready ✓ ${size}${by}. ${nextStep(tool)}`;
 }
 
 // One line on how the repository differs from when the brief was written, or
@@ -211,6 +212,16 @@ export function helpMessage(used, footer = null, tool = 'claude') {
     level('detailed'),
     row('discard', 'drop the brief; /clear is a normal clear again'),
     row('load [id]', 'make a waiting brief the one /clear uses'),
+    ...(tool === 'claude'
+      ? [
+          '',
+          'Who writes the brief (at any level, with or without a note):',
+          row('--model <name>', 'another model writes it outside this session: haiku, sonnet, opus, a full model name, or a writer from ~/.carwash/config.json'),
+          row('--off', 'the same, with the writer set in config.json (haiku unless you change it)'),
+          row('--main', "this session's own model writes it, whatever the cache says"),
+          "With another model, this session's model is not called, so an expired cache is not paid for again. A plain /wash does this by itself once the cache has expired.",
+        ]
+      : []),
     '',
     `Add a note to name what the brief must keep: ${wash} keep the exact error, or ${wash} detailed keep the test names.`,
     '',
@@ -251,6 +262,9 @@ export function composeContext(record, now, stale, recall = null) {
     '# Carwash handoff',
     '',
     `The user ran ${toolInfo(toolOf(record)).wash} in an earlier session and started this one to carry on from it. The brief below (${record.level}, written ${ageOf(record, now)}) is what that session handed over. ${earlier}`,
+    ...(record.writer
+      ? [`This brief was written by another model (${record.writer}) from a shortened copy of that conversation, not by the model that did the work. Trust the saved conversation over the brief where they differ, and search it before relying on a detail that matters.`]
+      : []),
     'If the brief is cut off below, or a note says the full text was saved to a file, read that file in full before you reply.',
     'Check the current state of a file before acting on what the brief says about it.',
     ...(stale ? [stale] : []),

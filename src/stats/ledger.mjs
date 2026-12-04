@@ -48,6 +48,8 @@ export function recordWash(env, record, wash) {
     tokens: record.tokens,
     source: record.source?.transcriptPath ?? null,
     attempts: (wash.rewrites ?? 0) + 1,
+    // An off-model brief: who wrote it, and the tokens that writer used.
+    ...(wash.writer ? { writer: wash.writer, writerTokens: wash.writerTokens ?? 0 } : {}),
     deliveries: [],
   });
 }
@@ -331,7 +333,8 @@ export function likelyOf(measured, share) {
 
 // What writing a brief cost: each attempt re-read the old session and wrote
 // the brief out.
-export const costOf = (entry) => (entry.used > 0 ? entry.attempts * (entry.used + entry.tokens) : 0);
+// An off-model brief cost what its writer used, not a pass over the session.
+export const costOf = (entry) => (entry.writer ? entry.writerTokens ?? 0 : entry.used > 0 ? entry.attempts * (entry.used + entry.tokens) : 0);
 
 // `shareOf` says, for a delivery, what share of its prompts would likely have
 // been sent in the old session anyway.

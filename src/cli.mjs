@@ -11,6 +11,7 @@ import { FORM, describeShare, sendShare, shareId, sharePayload, shareReady, stat
 import { render } from './statusline/render.mjs';
 import { statusline } from './statusline/run.mjs';
 import { runHook } from './wash/hooks.mjs';
+import { runOffWash } from './wash/offwash.mjs';
 import { bridge } from './bridge.mjs';
 import { PLUGIN_ID, PLUGIN_INSTALL_LINE, claudeRun, claudeTakesPlugin, installPlugin, pluginInstalled, uninstallPlugin } from './install/plugin.mjs';
 
@@ -28,6 +29,10 @@ Usage: carwash <command>
 Inside Claude Code, once installed:
 
   /wash [light | mid | detailed]   Write a handoff brief (mid if you do not say)
+  /wash [level] --model <name>     Have another model write it outside the session
+                                   (haiku, sonnet, ...): the session's own model
+                                   is not called. --off uses the configured
+                                   writer, --main forces the session's own model
   /clear                           Start fresh with the brief that is ready
   /wash discard                    Drop the brief; /clear is a normal clear again
   /wash load [id]                  Make a waiting brief the one /clear will use
@@ -255,6 +260,13 @@ export async function main(argv, { env = process.env, stdin = process.stdin, std
         stdout.write(doctorReport({ env, running, newest, claude: claude({ env }), codex: codexInScope(env) ? codex({ env }) : null }) + '\n');
         markErrorsSeen(env);
         return 0;
+      }
+      // Started in the background by /wash --model: writes one brief with
+      // another model. Never fails loudly; a failure goes to the error log
+      // and to a note the status line shows.
+      case 'offwash': {
+        const result = await runOffWash({ file: rest[0], env, onError: (error) => logError(env, error) });
+        return result.record ? 0 : 1;
       }
       // Started in the background by a session's start, at most once a day.
       case 'update-check':

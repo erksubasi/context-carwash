@@ -495,7 +495,7 @@ test('/wash load makes a waiting brief the one /clear will use', () => {
 
 test('unknown /wash arguments and likely typos explain themselves instead of reaching Claude', () => {
   const { env, slash } = sandbox();
-  const usage = 'Usage: /wash [light | mid | detailed] [note on what to keep], /wash discard [id], /wash load [id], /wash stats, /wash help';
+  const usage = 'Usage: /wash [light | mid | detailed] [--model <name> | --off | --main] [note on what to keep], /wash discard [id], /wash load [id], /wash stats, /wash help';
   assert.deepEqual(slash('bogus'), { decision: 'block', reason: `Carwash: /wash does not know "bogus". For a note on what to keep, put a level first: /wash mid <note>. ${usage}` });
   assert.equal(slash('Detaled').reason, `Carwash: /wash does not know "detaled". Did you mean /wash detailed? For a note on what to keep, put a level first: /wash mid <note>. ${usage}`);
   // One slip from a short name when it is the only word, two from a long one,
@@ -522,6 +522,12 @@ test('/wash help explains the meter and the options without reaching Claude', ()
       '  /wash detailed        adds reasoning, history, test results, a checklist, up to 13.6k tokens',
       '  /wash discard         drop the brief; /clear is a normal clear again',
       '  /wash load [id]       make a waiting brief the one /clear uses',
+      '',
+      'Who writes the brief (at any level, with or without a note):',
+      '  /wash --model <name>  another model writes it outside this session: haiku, sonnet, opus, a full model name, or a writer from ~/.carwash/config.json',
+      '  /wash --off           the same, with the writer set in config.json (haiku unless you change it)',
+      "  /wash --main          this session's own model writes it, whatever the cache says",
+      "With another model, this session's model is not called, so an expired cache is not paid for again. A plain /wash does this by itself once the cache has expired.",
       '',
       'Add a note to name what the brief must keep: /wash keep the exact error, or /wash detailed keep the test names.',
       '',

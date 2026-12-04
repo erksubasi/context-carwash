@@ -110,7 +110,7 @@ export function render(payload, options = {}) {
   const barSeg = bar(pct, depth, options.barStyle ?? 'ramp');
   const caps = capLabels(used);
   // Only while inviting a wash: once one is under way there is nothing to add.
-  const full = !options.state?.ready && !options.state?.washing && pct !== null && pct >= FULL_AT;
+  const full = !options.state?.ready && !options.state?.washing && !options.state?.failed && pct !== null && pct >= FULL_AT;
   const say = (invitation) => (full ? `${FULL} · ${invitation}` : invitation);
 
   let candidates;
@@ -126,9 +126,19 @@ export function render(payload, options = {}) {
       [usedSeg, 'Brief ready ✓'],
     ];
   } else if (options.state?.washing) {
+    // Another model writing it outside the session is named.
+    const by = options.state.writer ? `${options.state.writer} is washing…` : 'washing…';
     candidates = [
+      [usedSeg, barSeg, by],
       [usedSeg, barSeg, 'washing…'],
       [usedSeg, 'washing…'],
+    ];
+  } else if (options.state?.failed) {
+    const reason = String(options.state.failed).replace(/\s+/g, ' ');
+    candidates = [
+      [usedSeg, barSeg, `wash failed: ${reason} · /wash --main to retry with this model`],
+      [usedSeg, barSeg, 'wash failed · /wash --main to retry'],
+      [usedSeg, 'wash failed'],
     ];
   } else {
     const timer = cacheSegment(options.cache, depth);

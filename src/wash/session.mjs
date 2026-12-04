@@ -86,3 +86,30 @@ export function endWash(env, sessionId) {
     // nothing in progress
   }
 }
+
+// An off-model wash: the job its background writer picks up, and a note of
+// why the last one failed, for the status line and the plugin to pass on.
+export const jobFile = (env, sessionId) => note(env, sessionId, 'job');
+
+// How long a failure is worth mentioning.
+export const FAILURE_SHOWN_MS = 10 * 60_000;
+
+export function saveFailure(env, sessionId, reason, now = Date.now()) {
+  const file = note(env, sessionId, 'failed');
+  if (file) writePrivateJson(file, { at: now, reason: String(reason).slice(0, 400) });
+}
+
+export function recentFailure(env, sessionId, now = Date.now()) {
+  const file = note(env, sessionId, 'failed');
+  const data = file && readJson(file);
+  return data && Number.isFinite(data.at) && now - data.at <= FAILURE_SHOWN_MS && typeof data.reason === 'string' ? data : null;
+}
+
+export function clearFailure(env, sessionId) {
+  const file = note(env, sessionId, 'failed');
+  try {
+    if (file) unlinkSync(file);
+  } catch {
+    // none to clear
+  }
+}

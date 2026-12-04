@@ -1,5 +1,5 @@
 import { currentProcess, sameProcess } from '../wash/process.mjs';
-import { currentWash, saveUsage } from '../wash/session.mjs';
+import { currentWash, recentFailure, saveUsage } from '../wash/session.mjs';
 import { readyRecords } from '../wash/store.mjs';
 import { readUsage } from './render.mjs';
 
@@ -13,9 +13,12 @@ export function washState(payload, { env = process.env, platform = process.platf
     const { used, size } = readUsage(payload);
     if (used) saveUsage(env, sessionId, { used, size });
     const wash = currentWash(env, sessionId, now);
-    if (wash) return { washing: wash.level };
+    if (wash) return { washing: wash.level, ...(wash.off ? { writer: wash.writer } : {}) };
   }
   const self = me ?? currentProcess(env, platform);
   const mine = readyRecords(env, now).find((record) => sameProcess(record.owner, self));
-  return mine ? { ready: { level: mine.level, tokens: mine.tokens } } : null;
+  if (mine) return { ready: { level: mine.level, tokens: mine.tokens } };
+  // An off-model wash that just failed says so, in place of the invitation.
+  const failed = typeof sessionId === 'string' ? recentFailure(env, sessionId, now) : null;
+  return failed ? { failed: failed.reason } : null;
 }
