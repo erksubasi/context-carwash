@@ -20,12 +20,10 @@ test('the timer counts from the moment the request went out, then turns amber, r
 
   await step($)
   expect(await rowsOn($)).toMatch(/^Current Context ~84k  42%  \[[█░]+\]  Cache Expiration 59m/)
-  expect(await rowsOn($)).toMatch(/\/?to compress & save context, then \/clear/)
 
   await clock.advance(50 * MIN)
   const amber = await rowsOn($)
   expect(amber).toMatch(/Cache Expiration 9m/)
-  expect(amber).toMatch(/now while it's still cheap/)
 
   await clock.advance(9 * MIN + 8_000)
   expect(await rowsOn($)).toMatch(/Cache Expiration 0:42/)
@@ -33,7 +31,6 @@ test('the timer counts from the moment the request went out, then turns amber, r
   await clock.advance(60_000)
   const cold = await rowsOn($)
   expect(cold).toMatch(/Cache Expiration expired/)
-  expect(cold).toMatch(/cache expired, next message re-sends ~84k/)
 })
 
 test('a subagent request, an error or a reply with no cache never times anything', async ($, on) => {
@@ -78,15 +75,31 @@ test('a model switch marks the cache expired before the next message, and a comp
   expect(await rowsOn($)).not.toMatch(/Cache Expiration/)
 })
 
-test('the click cue shows only where a click reaches the rows', async ($, on) => {
+const buttonKeys = (items: Item[]) => items.flatMap((i) => ('button' in i ? [i.button] : []))
+
+test('at rest the rows are one row: the reading, then /wash and More at its end', async ($, on) => {
+  const at = (columns: number, extra: Partial<BandInput> = {}) =>
+    bandRows({ context: { tokens: 84_000, window: 200_000, percent: 42 }, timer: { kind: 'timer', tone: 'plain', text: '42m' } as BandInput['timer'], wash: { kind: 'idle' }, surface: 'desktop', isFullscreen: false, columns, ...extra })
+  const wide = at(120)
+  expect(wide.lines).toEqual([])
+  expect(buttonKeys(wide.reading)).toEqual(['wash', 'more'])
+  expect(drawn(wide.reading)).toMatch(/^Current Context ~84k  42%  \[[█░]+\]  Cache Expiration 42m \[ \/wash \] \[ More \]$/)
+  // A narrow window shortens the reading and keeps both buttons on the row.
+  for (const columns of [75, 60, 45, 30]) {
+    const rows = at(columns)
+    expect(rows.lines).toEqual([])
+    expect(buttonKeys(rows.reading)).toEqual(['wash', 'more'])
+    expect(drawn(rows.reading).length <= columns).toBe(true)
+  }
+  // More opens its rows under the one row.
+  const open = at(120, { more: [{ label: 'context', text: 'x' }] as BandInput['more'] })
+  expect(open.lines.length).toBe(1)
+  expect(drawn(open.reading)).toMatch(/\[ Less \]$/)
+  // Nothing on any surface says "Click" at rest.
   host(on)
   mock.clock(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  expect(await rowsOn($, 'terminal')).not.toMatch(/Click|Tap/)
-  expect(await rowsOn($, 'terminal', { viewport: { columns: 80, rows: 30, isFullscreen: true } })).toMatch(/^Current.*Click → /)
-  expect(await rowsOn($, 'desktop')).toMatch(/Click → /)
-  expect(await rowsOn($, 'vscode')).toMatch(/Click → /)
-  expect(await rowsOn($, 'mobile')).toMatch(/Tap → /)
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) expect(await rowsOn($, surface)).not.toMatch(/Click|Tap|to compress/)
 })
 
 test('every surface draws the reading and the button', async ($, on) => {
@@ -130,7 +143,8 @@ test('/wash opens the wash form; its own Wash now button runs the real /wash', a
   // The wash turn ends. This npm Carwash has no bridge, so the rows go back.
   await $.turn.complete({ turnId: 't', answer: '# Carwash brief', durationMs: 4000, isAborted: false, reason: 'answer' })
   await clock.advance(500)
-  expect(await textOf(ui)).toMatch(/to compress & save context/)
+  expect(await textOf(ui)).not.toMatch(/writing a mid brief/)
+  expect((await ui.find({ key: 'more' })) !== undefined).toBe(true)
   // Cancel closes it, and so does a message you send.
   await ui.press({ key: 'wash' })
   await ui.press({ key: 'cancel' })

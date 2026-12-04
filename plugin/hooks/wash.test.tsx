@@ -150,7 +150,7 @@ test('Discard runs /wash discard for that brief and the rows go back', async ($,
   await ui.press({ key: 'discard' })
   await clock.advance(100)
   expect(runs).toEqual(['wash mid', 'wash discard cd956f'])
-  expect(await textOf(ui)).toMatch(/to compress & save context/)
+  expect(await textOf(ui)).not.toMatch(/Brief ready/)
   await ui.unmount()
 })
 
@@ -159,10 +159,10 @@ test('after /clear the new session shows what carried over, until its first repl
   state.bridge = answer({ carriedOver: { ...BRIEF, brief: undefined, consumedAt: '2026-11-25T10:01:00.000Z' } })
   await $.session.end({ sessionId: 'S1', reason: 'clear', resume: { id: 'S1' } })
   await clock.advance(600)
-  expect(await textOf(ui)).toMatch(/carried over ✓ Retry logic for payment webh… · ~180k → ~84k tokens/)
+  expect(await textOf(ui)).toMatch(/carried over ✓ Retry logic for payment webhooks · ~180k → ~84k tokens/)
   state.bridge = answer()
   await turnEnds()
-  expect(await textOf(ui)).toMatch(/to compress & save context/)
+  expect(await textOf(ui)).not.toMatch(/carried over/)
   await ui.unmount()
 })
 

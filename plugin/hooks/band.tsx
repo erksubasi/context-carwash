@@ -1,11 +1,12 @@
-// The two rows above the prompt, in the look of today's status line:
+// The row above the prompt, in the look of today's status line:
 //
-//   Current Context ~84k  42%  [█████░░░░░░░░░░]  Cache Expiration 42m
-//   Click → [ /wash ] to compress & save context, then /clear
+//   Current Context ~84k  42%  [█████░░░░░░░░░░]  Cache Expiration 42m   [ /wash ] [ More ]
 //
-// Row 1 is the reading. Row 2 is the button and what it does, which changes
-// with the moment: the last stretch says why now, an expired cache says what
-// the next message costs in tokens, a full context says so.
+// At rest it is that one row: the reading, then the /wash and More buttons at
+// its right-hand end. The reading's own colours say when to wash (the timer's
+// last stretch, a full context), and the /wash button lights up with them.
+// Rows are added under it only while there is more to show: the wash form, a
+// brief being written or waiting, what carried over, and the More rows.
 import type { EngineInterface, RenderInput } from 'claude-code'
 
 import type { CarwashContext, CarwashWash } from '../types'
@@ -136,7 +137,8 @@ const SP: Run = { text: ' ' }
 const MORE_LABEL = 10
 
 export type Rows = {
-  reading: Run[]
+  // Row 1: the reading, and at rest the buttons after it.
+  reading: Item[]
   // Everything under row 1: row 2, then any form, brief or More rows.
   lines: Item[][]
 }
@@ -248,7 +250,7 @@ function washForm(wash: Extract<CarwashWash, { kind: 'compose' }>, context: Carw
 // surface.
 export function bandRows(input: BandInput): Rows {
   const { context, timer, wash, columns } = input
-  const reading = readingRow(context, timer, columns)
+  let reading: Item[] = readingRow(context, timer, columns)
   const cueText = clickCue(input.surface, input.isFullscreen)
   const cue: Item[] = cueText ? [{ text: `${cueText} ` }] : []
   const more: Item[] = [{ spacer: true }, SP, { button: 'more', label: input.more ? 'Less' : 'More', hotkey: 'm' }]
@@ -319,11 +321,10 @@ export function bandRows(input: BandInput): Rows {
     lines.push(fit(lead, tail, more, columns))
   } else {
     const isHot = (timer.kind === 'timer' && timer.tone !== 'plain') || (context?.percent ?? 0) >= FULL_AT
-    const choices = hintChoices(context, timer, input.nudge !== false)
-    const room = columns - rowWidth([...cue, washButton(isHot), SP, ...more])
-    // A narrow window drops the cue before the words.
-    const keepCue = cue.length === 0 || choices.some((c) => width(c) <= room)
-    lines.push(fit([...(keepCue ? cue : []), washButton(isHot), SP], choices, more, columns))
+    // At rest there is no second row: the buttons go at the end of row 1,
+    // and the reading gives up detail to make room for them.
+    const buttons: Item[] = [{ spacer: true }, SP, washButton(isHot), ...more.slice(1)]
+    reading = [...readingRow(context, timer, Math.max(0, columns - rowWidth(buttons))), ...buttons]
   }
 
   // Turning auto-wash on asks once, in plain words, before it ever runs. Above

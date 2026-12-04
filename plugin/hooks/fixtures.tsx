@@ -6,7 +6,8 @@ import type { On } from 'claude-code'
 
 export const MIN = 60_000
 
-export const band = (bodyColumns = 75) =>
+// Wide enough for the full reading with the buttons after it on the one row.
+export const band = (bodyColumns = 100) =>
   ({
     plugin: 'carwash',
     component: 'AbovePrompt',

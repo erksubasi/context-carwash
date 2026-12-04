@@ -93,10 +93,10 @@ test('warn 20 minutes ahead: amber from 20m, red from 10m', { options: { warnMin
   // 20m20s left: not yet.
   await clock.advance(39 * MIN + 30_000)
   await ui.advance(500)
-  expect(await textOf(ui)).toMatch(/Cache Expiration 20m to compress/)
+  expect(await textOf(ui)).toMatch(/Cache Expiration 20m/)
   await clock.advance(MIN)
   await ui.advance(500)
-  expect(await textOf(ui)).toMatch(/Cache Expiration 19m now while it's still cheap/)
+  expect(await textOf(ui)).toMatch(/Cache Expiration 19m/)
   await ui.unmount()
 })
 
